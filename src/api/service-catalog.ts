@@ -26,11 +26,12 @@ type Shard = {
 type Site = { id: number; stop_areas?: number[] };
 type CacheEntry<T> = { value: T; expires: number };
 
-function unavailable(): ApiError {
+function unavailable(stage: string): ApiError {
   return new ApiError(
     503,
     'catalog_unavailable',
     'Planned service catalogue is temporarily unavailable.',
+    { stage },
   );
 }
 
@@ -57,7 +58,7 @@ function modeForRoute(type: number, line: string): string {
 }
 
 function areaGid(id: number) {
-  if (!Number.isInteger(id) || id < 0 || id > 999999) throw unavailable();
+  if (!Number.isInteger(id) || id < 0 || id > 999999) return null;
   return '9021001' + String(id).padStart(6, '0') + '000';
 }
 
@@ -77,23 +78,29 @@ export function createServiceCatalog(
   let index: CacheEntry<CatalogIndex> | undefined;
   const shards = new Map<string, Shard>();
 
-  async function json<T>(url: URL): Promise<T> {
+  async function json<T>(url: URL, stage: string): Promise<T> {
     const response = await request(url.toString());
-    if (!response.ok) throw unavailable();
-    return (await response.json()) as T;
+    if (!response.ok) throw unavailable(stage + '_http_' + response.status);
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw unavailable(stage + '_json');
+    }
   }
 
   async function getSites() {
     if (sites && sites.expires > now()) return sites.value;
-    const value = await json<Site[]>(new URL('sites?expand=true', sl));
-    if (!Array.isArray(value)) throw unavailable();
+    const url = new URL('sites?expand=true', sl);
+    const value = await json<Site[]>(url, 'sites');
+    if (!Array.isArray(value)) throw unavailable('sites_schema');
     sites = { value, expires: now() + 24 * HOUR };
     return value;
   }
 
   async function getIndex(force = false) {
     if (!force && index && index.expires > now()) return index.value;
-    const value = await json<CatalogIndex>(new URL('manifest.json', origin));
+    const url = new URL('manifest.json', origin);
+    const value = await json<CatalogIndex>(url, 'manifest');
     if (
       value.schema !== 1 ||
       value.partitionMethod !== METHOD ||
@@ -103,7 +110,7 @@ export function createServiceCatalog(
       !value.partitions ||
       !/^\d{4}-\d{2}-\d{2}$/.test(value.validTo)
     ) {
-      throw unavailable();
+      throw unavailable('manifest_schema');
     }
     index = { value, expires: now() + HOUR };
     return value;
@@ -119,7 +126,7 @@ export function createServiceCatalog(
       ref.bytes <= 0 ||
       ref.bytes >= 25 * 1024 * 1024
     ) {
-      throw unavailable();
+      throw unavailable('partition_reference');
     }
     const cached = shards.get(ref.file);
     if (cached) {
@@ -128,12 +135,14 @@ export function createServiceCatalog(
       return cached;
     }
     const response = await request(new URL(ref.file, origin).toString());
-    if (!response.ok) throw unavailable();
+    if (!response.ok) throw unavailable('partition_http_' + response.status);
     const raw = await response.arrayBuffer();
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
     const hexBytes = Array.from(hash, (b) => b.toString(16).padStart(2, '0'));
     const hex = hexBytes.join('');
-    if (raw.byteLength !== ref.bytes || hex !== ref.sha256) throw unavailable();
+    if (raw.byteLength !== ref.bytes || hex !== ref.sha256) {
+      throw unavailable('partition_integrity');
+    }
     const value = JSON.parse(new TextDecoder().decode(raw)) as Shard;
     if (
       value.schema !== 1 ||
@@ -141,7 +150,7 @@ export function createServiceCatalog(
       !value.areas ||
       !value.routes
     ) {
-      throw unavailable();
+      throw unavailable('partition_schema');
     }
     shards.set(ref.file, value);
     // Bound memory across catalogue refreshes.
@@ -156,8 +165,12 @@ export function createServiceCatalog(
     const pending = [getSites(), getIndex(force)] as const;
     const [allSites, manifest] = await Promise.all(pending);
     const site = allSites.find((item) => String(item.id) === siteId);
-    if (!site?.stop_areas?.length) throw unavailable();
-    const areas = [...new Set(site.stop_areas.map(areaGid))];
+    if (!Array.isArray(site?.stop_areas) || !site.stop_areas.length) {
+      throw unavailable('site_areas');
+    }
+    const areaIds = [...new Set(site.stop_areas)];
+    const areas = areaIds.map(areaGid).filter((area) => area !== null);
+    if (!areas.length) throw unavailable('unsupported_area_ids');
     const numbers = await Promise.all(
       areas.map((area) => partitionId(area, manifest.partitionCount)),
     );
@@ -176,7 +189,7 @@ export function createServiceCatalog(
       matchedAreas++;
       for (const service of entry.services) {
         const route = shard.routes[service.routeId];
-        if (!route) throw unavailable();
+        if (!route) throw unavailable('partition_route');
         if (!route.line || !service.destination) continue;
         const item = {
           line_number: route.line,
@@ -190,7 +203,7 @@ export function createServiceCatalog(
       site_id: siteId,
       services: [...services.values()],
       complete:
-        matchedAreas === areas.length &&
+        matchedAreas === areaIds.length &&
         services.size > 0 &&
         manifest.validTo >= new Date(now()).toISOString().slice(0, 10),
       valid_to: manifest.validTo,
@@ -206,8 +219,9 @@ export function createServiceCatalog(
         // Retry once against the current index; never silently invent options.
         try {
           return await load(siteId, true);
-        } catch {
-          throw unavailable();
+        } catch (failure) {
+          if (failure instanceof ApiError) throw failure;
+          throw unavailable('request_or_decode');
         }
       }
     },
