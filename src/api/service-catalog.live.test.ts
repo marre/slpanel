@@ -49,7 +49,15 @@ describe.skipIf(!enabled)('live planned services', () => {
       expect(response.ok).toBe(true);
       const deployed = await response.json();
       expect(deployed).toMatchObject({ site_id: String(site.id) });
-      expect(deployed.services.length).toBeGreaterThan(0);
+      expect(deployed).toMatchObject({
+        services: expect.arrayContaining([
+          expect.objectContaining({
+            line_number: expect.any(String),
+            destination: expect.any(String),
+            transport_mode: expect.any(String),
+          }),
+        ]),
+      });
     }
     // Short workings may change when the timetable changes.
     console.log('Ormsta destination currently published:', found);
