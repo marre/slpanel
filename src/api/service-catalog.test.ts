@@ -25,7 +25,10 @@ describe('planned service catalogue', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.endsWith('sites?expand=true')) {
-        return Response.json([{ id: 42, stop_areas: [1234, 1298] }]);
+        return Response.json([
+          { id: 42, stop_areas: [1234, 1298] },
+          { id: 43, stop_areas: [1234, 1234567] },
+        ]);
       }
       if (url.endsWith('manifest.json')) {
         return Response.json({
@@ -53,12 +56,21 @@ describe('planned service catalogue', () => {
     });
     expect(await provider.getServices('42')).toEqual(first);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await provider.getServices('43')).toMatchObject({
+      complete: false,
+      services: [{ destination: 'Ormsta' }],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('reports an unavailable catalogue without inventing a site mapping', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => Response.json([]));
     await expect(
       createServiceCatalog({ fetch: fetchMock }).getServices('42'),
-    ).rejects.toMatchObject({ status: 503, code: 'catalog_unavailable' });
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'catalog_unavailable',
+      details: { stage: 'manifest_schema' },
+    });
   });
 });
