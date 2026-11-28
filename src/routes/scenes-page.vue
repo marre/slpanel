@@ -160,12 +160,16 @@ const catalogLoading = ref(false);
 const catalogError = ref(false);
 const catalogRetry = ref(0);
 const fallbackServices = ref<DepartureRecord[]>([]);
-watch(
+const catalogSiteId = computed(() =>
+  editing.value ? sourceDraft.value.site_id : null,
+);
+const catalogDegraded = computed(
   () =>
-    [
-      editing.value ? sourceDraft.value.site_id : null,
-      catalogRetry.value,
-    ] as const,
+    sourceDraft.value.site_id &&
+    (catalogError.value || !planned.value?.complete),
+);
+watch(
+  [catalogSiteId, catalogRetry],
   ([siteId], _old, onCleanup) => {
     planned.value = null;
     fallbackServices.value = [];
@@ -627,16 +631,12 @@ function description(scene: SceneRecord) {
               Loading planned services…
             </p>
             <div
-              v-else-if="sourceDraft.site_id && (catalogError || !planned?.complete)"
+              v-else-if="catalogDegraded"
               class="text-xs text-[var(--muted-text)]"
             >
               Planned services are incomplete or unavailable. Suggestions may
               omit some destinations. You can still enter values manually.
-              <button
-                type="button"
-                class="underline"
-                @click="catalogRetry++"
-              >
+              <button type="button" class="underline" @click="catalogRetry++">
                 Retry
               </button>
             </div>

@@ -19,9 +19,8 @@ describe('planned service catalogue', () => {
     const raw = JSON.stringify(shard);
     const bytes = new TextEncoder().encode(raw);
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-    const sha256 = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join(
-      '',
-    );
+    const hexBytes = Array.from(digest, (b) => b.toString(16).padStart(2, '0'));
+    const sha256 = hexBytes.join('');
     const file = `part-18-${sha256}.json`;
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);

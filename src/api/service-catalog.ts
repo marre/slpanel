@@ -17,7 +17,10 @@ type CatalogIndex = {
 type Shard = {
   schema: number;
   partition: number;
-  areas: Record<string, { services: { routeId: string; destination: string }[] }>;
+  areas: Record<
+    string,
+    { services: { routeId: string; destination: string }[] }
+  >;
   routes: Record<string, { line: string; routeType: number }>;
 };
 type Site = { id: number; stop_areas?: number[] };
@@ -128,9 +131,8 @@ export function createServiceCatalog(
     if (!response.ok) throw unavailable();
     const raw = await response.arrayBuffer();
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
-    const hex = Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join(
-      '',
-    );
+    const hexBytes = Array.from(hash, (b) => b.toString(16).padStart(2, '0'));
+    const hex = hexBytes.join('');
     if (raw.byteLength !== ref.bytes || hex !== ref.sha256) throw unavailable();
     const value = JSON.parse(new TextDecoder().decode(raw)) as Shard;
     if (
@@ -151,10 +153,8 @@ export function createServiceCatalog(
   }
 
   async function load(siteId: string, force = false): Promise<StopServices> {
-    const [allSites, manifest] = await Promise.all([
-      getSites(),
-      getIndex(force),
-    ]);
+    const pending = [getSites(), getIndex(force)] as const;
+    const [allSites, manifest] = await Promise.all(pending);
     const site = allSites.find((item) => String(item.id) === siteId);
     if (!site?.stop_areas?.length) throw unavailable();
     const areas = [...new Set(site.stop_areas.map(areaGid))];
